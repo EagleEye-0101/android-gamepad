@@ -47,12 +47,14 @@ data class PlacedComponent(
     val height: MutableState<Dp>,
     val isRightAnchored: MutableState<Boolean> = mutableStateOf(false),
     val dpadButtonSize: MutableState<Dp> = mutableStateOf(60.dp),
-    val dpadSpacing: MutableState<Dp> = mutableStateOf(50.dp)
+    val dpadSpacing: MutableState<Dp> = mutableStateOf(50.dp),
+    val isHorizontal: MutableState<Boolean> = mutableStateOf(false)
 )
 
 private val GridColor = Color.White.copy(0.18f)
 private const val GRID_SIZE_DP = 20
-private const val LAYOUT_VERSION_PREFIX = "v2|"
+// v3: type,x,y,w,h,isRightAnchored,bs,sp,isHorizontal
+private const val LAYOUT_VERSION_PREFIX = "v3|"
 private const val MIN_CONTROL_DP = 40f
 private val RELEASE_ALL_COMMANDS = listOf(
     "ABS_X:0", "ABS_Y:0", "ABS_RX:0", "ABS_RY:0", "ABS_Z:0", "ABS_RZ:0",
@@ -132,7 +134,7 @@ fun CustomLayoutScreen(
             val xDp = with(density) { it.offset.value.x.toDp().value }
             val yDp = with(density) { it.offset.value.y.toDp().value }
             "${it.type},$xDp,$yDp,${it.width.value.value},${it.height.value.value}," +
-                "${it.isRightAnchored.value},${it.dpadButtonSize.value.value},${it.dpadSpacing.value.value}"
+                "${it.isRightAnchored.value},${it.dpadButtonSize.value.value},${it.dpadSpacing.value.value},${it.isHorizontal.value}"
         }
         prefs.edit().putString("layout_$name", LAYOUT_VERSION_PREFIX + body).apply()
         Toast.makeText(context, "Layout Saved: $name", Toast.LENGTH_SHORT).show()
@@ -146,20 +148,39 @@ fun CustomLayoutScreen(
             val w = parts[3].toFloat().dp
             val h = parts[4].toFloat().dp
 
-            // v2 / current save: type,x,y,w,h,isRightAnchored,bs,sp  (8 fields)
-            // legacy locked:     type,x,y,w,h,isLocked,isRightAnchored,bs,sp  (9 fields)
-            val (isRight, bs, sp) = when (parts.size) {
-                9 -> Triple(
-                    parts[6].toBoolean(),
-                    parts[7].toFloat().dp,
-                    parts[8].toFloat().dp
-                )
-                8 -> Triple(
-                    parts[5].toBoolean(),
-                    parts[6].toFloat().dp,
-                    parts[7].toFloat().dp
-                )
-                else -> Triple(false, 60.dp, 50.dp)
+            // v3: type,x,y,w,h,isRight,bs,sp,isHorizontal (9 fields)
+            // v2: type,x,y,w,h,isRight,bs,sp (8 fields)
+            // legacy locked: type,x,y,w,h,isLocked,isRight,bs,sp (9 fields, parts[8] is float not bool)
+            val part8IsBool = parts.getOrNull(8)?.let { it == "true" || it == "false" } ?: false
+            val isRight: Boolean
+            val bs: Dp
+            val sp: Dp
+            val isHoriz: Boolean
+            when {
+                parts.size >= 9 && part8IsBool -> {
+                    isRight = parts[5].toBoolean()
+                    bs = parts[6].toFloat().dp
+                    sp = parts[7].toFloat().dp
+                    isHoriz = parts[8].toBoolean()
+                }
+                parts.size >= 9 -> {
+                    isRight = parts[6].toBoolean()
+                    bs = parts[7].toFloat().dp
+                    sp = parts[8].toFloat().dp
+                    isHoriz = false
+                }
+                parts.size >= 8 -> {
+                    isRight = parts[5].toBoolean()
+                    bs = parts[6].toFloat().dp
+                    sp = parts[7].toFloat().dp
+                    isHoriz = false
+                }
+                else -> {
+                    isRight = false
+                    bs = 60.dp
+                    sp = 50.dp
+                    isHoriz = false
+                }
             }
 
             val id = nextId++
@@ -171,7 +192,8 @@ fun CustomLayoutScreen(
                 height = mutableStateOf(h),
                 isRightAnchored = mutableStateOf(isRight),
                 dpadButtonSize = mutableStateOf(bs),
-                dpadSpacing = mutableStateOf(sp)
+                dpadSpacing = mutableStateOf(sp),
+                isHorizontal = mutableStateOf(isHoriz)
             )
         } catch (_: Exception) {
             null
@@ -179,10 +201,10 @@ fun CustomLayoutScreen(
     }
 
     fun parseAndLoad(serialized: String) {
-        val body = if (serialized.startsWith(LAYOUT_VERSION_PREFIX)) {
-            serialized.removePrefix(LAYOUT_VERSION_PREFIX)
-        } else {
-            serialized
+        val body = when {
+            serialized.startsWith("v3|") -> serialized.removePrefix("v3|")
+            serialized.startsWith("v2|") -> serialized.removePrefix("v2|")
+            else -> serialized
         }
         body.split(";").forEach { item ->
             if (item.isBlank()) return@forEach
@@ -207,10 +229,15 @@ fun CustomLayoutScreen(
         val defaultSize = when (type) {
             "JOY", "CAM", "RJOY" -> 150.dp
             "DPD" -> 160.dp
+            "TRG_L_ANALOG", "TRG_R_ANALOG" -> 50.dp
             "PDL", "PDR" -> 60.dp
             else -> 70.dp
         }
-        val defaultHeight = if (type == "PDL" || type == "PDR") 100.dp else defaultSize
+        val defaultHeight = when (type) {
+            "PDL", "PDR" -> 100.dp
+            "TRG_L_ANALOG", "TRG_R_ANALOG" -> 120.dp
+            else -> defaultSize
+        }
         val wPx = with(density) { defaultSize.toPx() }
         val hPx = with(density) { defaultHeight.toPx() }
         val centerX = if (canvasSize.width > 0) (canvasSize.width - wPx) / 2f else with(density) { 120.dp.toPx() }
@@ -225,7 +252,8 @@ fun CustomLayoutScreen(
                 height = mutableStateOf(defaultHeight),
                 isRightAnchored = mutableStateOf(type == "RJOY"),
                 dpadButtonSize = mutableStateOf(60.dp),
-                dpadSpacing = mutableStateOf(50.dp)
+                dpadSpacing = mutableStateOf(50.dp),
+                isHorizontal = mutableStateOf(false)
             )
         )
         selectedId = id
@@ -365,6 +393,8 @@ fun CustomLayoutScreen(
                         "BTN_Y" -> GamepadButton("Y", modifier = Modifier.fillMaxSize(), isEditing = isEditing, onDown = { client.sendCommand("BTN_WEST:1") }, onUp = { client.sendCommand("BTN_WEST:0") })
                         "TRG_L" -> GamepadButton("LT", modifier = Modifier.fillMaxSize(), isEditing = isEditing, onDown = { client.sendCommand("ABS_Z:255") }, onUp = { client.sendCommand("ABS_Z:0") })
                         "TRG_R" -> GamepadButton("RT", modifier = Modifier.fillMaxSize(), isEditing = isEditing, onDown = { client.sendCommand("ABS_RZ:255") }, onUp = { client.sendCommand("ABS_RZ:0") })
+                        "TRG_L_ANALOG" -> AnalogSlider(label = "LT", modifier = Modifier.fillMaxSize(), isHorizontal = pc.isHorizontal.value, isEditing = isEditing, onValueChange = { client.sendCommand("ABS_Z:${(it * 255).toInt()}") })
+                        "TRG_R_ANALOG" -> AnalogSlider(label = "RT", modifier = Modifier.fillMaxSize(), isHorizontal = pc.isHorizontal.value, isEditing = isEditing, onValueChange = { client.sendCommand("ABS_RZ:${(it * 255).toInt()}") })
                         "BMP_L" -> GamepadButton("LB", modifier = Modifier.fillMaxSize(), isEditing = isEditing, onDown = { client.sendCommand("BTN_TL:1") }, onUp = { client.sendCommand("BTN_TL:0") })
                         "BMP_R" -> GamepadButton("RB", modifier = Modifier.fillMaxSize(), isEditing = isEditing, onDown = { client.sendCommand("BTN_TR:1") }, onUp = { client.sendCommand("BTN_TR:0") })
                         "SEL" -> GamepadButton("Sel", modifier = Modifier.fillMaxSize(), isEditing = isEditing, onDown = { client.sendCommand("BTN_SELECT:1") }, onUp = { client.sendCommand("BTN_SELECT:0") })
@@ -396,6 +426,26 @@ fun CustomLayoutScreen(
                         )
 
                         if (isSelected) {
+                            if (pc.type == "TRG_L_ANALOG" || pc.type == "TRG_R_ANALOG") {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .offset((-8).dp, (-8).dp)
+                                        .size(28.dp)
+                                        .background(Color.Black.copy(0.6f), CircleShape)
+                                        .border(1.dp, DimWhite.copy(0.5f), CircleShape)
+                                        .clickable {
+                                            pc.isHorizontal.value = !pc.isHorizontal.value
+                                            val oldW = pc.width.value
+                                            pc.width.value = pc.height.value
+                                            pc.height.value = oldW
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.RotateRight, null, tint = DimWhite, modifier = Modifier.size(14.dp))
+                                }
+                            }
+
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
